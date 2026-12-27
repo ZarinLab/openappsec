@@ -3,13 +3,15 @@ set -euo pipefail
 image=${1:?local image required}
 docker run --rm --network none --entrypoint sh "$image" -ec '
   test ! -e /cp-nano-agent
-  set -- /nano-service-installers/*
-  test "$#" = 4
-  for name in agent agent-cache service-http-transaction-handler attachment-registration-manager; do
-    installer=/nano-service-installers/install-cp-nano-$name.sh
-    test -x "$installer"
-    "$installer" --check
-  done
+  test ! -e /advanced-model
+  test ! -e /nano-service-installers
+  test ! -e /opt/seed/hybrid
+  test "$(id -u)" = 10001
+  test -x /opt/seed/watchdog/cp-nano-watchdog
+  test -x /etc/cp/HttpTransactionHandler/cp-nano-http-transaction-handler
+  test -r /usr/share/licenses/openappsec/LICENSE
+  test -r /usr/share/licenses/openappsec/NOTICE
+  echo "fa59e952a0559376ba3b5a90211881a4b0bfd15f47dbb30101587c8365064e87  /opt/seed/offline/waap/waap.data" | sha256sum -c -
   for pin in "busybox>=1.38.0" "libssl3>=3.5.10" "libcrypto3>=3.5.10" "sqlite-libs>=3.54.1-r1"; do
     apk info --exists "$pin"
   done

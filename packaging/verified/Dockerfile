@@ -12,12 +12,20 @@ RUN --network=none cmake -S . -B . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_IN
  && cmake --build . --target package \
  && test -s /out/agent_cache/bin/redis-server \
  && test -s /out/install-cp-nano-service-http-transaction-handler.sh
-FROM base
+FROM base AS installed
 ENV OPENAPPSEC_NANO_AGENT=TRUE
 COPY LICENSE /usr/share/licenses/openappsec/LICENSE
 COPY packaging/verified/NOTICE /usr/share/licenses/openappsec/NOTICE
 COPY --from=build /out/self_managed_openappsec_manifest.json /tmp/self_managed_openappsec_manifest.json
 COPY --from=build /out/install-cp-nano-agent.sh /out/install-cp-nano-agent-cache.sh /out/install-cp-nano-service-http-transaction-handler.sh /out/install-cp-nano-attachment-registration-manager.sh /nano-service-installers/
-RUN --network=none chmod +x /nano-service-installers/*.sh
-# Packaging candidate only. Do not start the upstream hybrid entrypoint.
+COPY nodes/orchestration/package/EULA.txt nodes/orchestration/package/Licenses-for-Third-Party-Components.txt /usr/share/licenses/openappsec/
+COPY packaging/verified/prepare.sh /opt/prepare.sh
+RUN --network=none chmod +x /nano-service-installers/*.sh && sh /opt/prepare.sh
+
+FROM scratch
+COPY --from=installed / /
+LABEL org.opencontainers.image.source="https://github.com/ZarinLab/openappsec"
+ENV OPENAPPSEC_NANO_AGENT=TRUE IMAGE_VERSION=1.1.38
+USER 10001:10001
+# A controller must supply the offline policy and explicit startup command.
 CMD ["/bin/false"]
