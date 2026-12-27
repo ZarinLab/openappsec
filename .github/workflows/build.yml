@@ -1,0 +1,23 @@
+name: Community agent
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 5 * * *'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'ZarinLab/openappsec'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build community source and run offline tests
+        run: docker build --progress plain -f packaging/verified/Dockerfile -t agent:check .
+      - run: bash packaging/verified/install-trivy.sh
+      - run: bash packaging/verified/check.sh agent:check
