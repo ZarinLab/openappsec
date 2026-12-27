@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'ZarinLab/openappsec'
+    if: github.repository == 'ZarinLab/openappsec' && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 155
     steps:
@@ -19,9 +19,61 @@ jobs:
         with:
           persist-credentials: false
       - name: Build community source and run offline tests
-        run: docker build --progress plain -f packaging/verified/Dockerfile -t agent:check .
+        run: docker build --pull --provenance=false --progress plain -f packaging/verified/Dockerfile -t agent:check .
       - run: bash packaging/verified/install-trivy.sh
       - run: bash packaging/verified/check.sh agent:check
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ZarinLab/shieldwarden
+          ref: ef1c890a51b44faefd71c06ca0defa1ba0dff490
+          path: fixture
+          persist-credentials: false
+      - run: bash packaging/verified/inspection.sh
+  candidate:
+    if: >-
+      github.repository == 'ZarinLab/openappsec' && github.repository_id == '1513267453'
+      && github.ref_protected && github.ref == 'refs/heads/main'
+      && github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 155
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build community source and run offline tests
+        run: docker build --pull --provenance=false --progress plain -f packaging/verified/Dockerfile -t agent:check .
+      - run: bash packaging/verified/install-trivy.sh
+      - run: bash packaging/verified/check.sh agent:check
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ZarinLab/shieldwarden
+          ref: ef1c890a51b44faefd71c06ca0defa1ba0dff490
+          path: fixture
+          persist-credentials: false
+      - run: bash packaging/verified/inspection.sh
+      - name: Push the tested candidate to the project package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(docker inspect --format '{{.Id}}' agent:check)" = "$(cat dist/image-config-digest.txt)"
+          repo=ghcr.io/zarinlab/openappsec-basic
+          tag="$repo:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag agent:check "$tag"
+          docker push "$tag"
+          ref=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$tag" |
+            grep -Ex 'ghcr.io/zarinlab/openappsec-basic@sha256:[0-9a-f]{64}')
+          test "$(wc -l <<<"$ref")" -eq 1
+          docker buildx imagetools inspect "$ref" --raw | jq -e --arg id "$(cat dist/image-config-digest.txt)" '.config.digest==$id'
+          echo "$ref" > dist/IMAGE
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: reports
@@ -29,7 +81,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   sign:
-    needs: verify
+    needs: candidate
     if: >-
       github.repository == 'ZarinLab/openappsec' && github.repository_id == '1513267453'
       && github.ref_protected && github.ref == 'refs/heads/main'
@@ -37,6 +89,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      packages: write
       id-token: write
       contents: write
     steps:
@@ -56,18 +109,25 @@ jobs:
           test "$(cat revision.txt)" = "$GITHUB_SHA"
           grep -Ex 'sha256:[0-9a-f]{64}' image-config-digest.txt
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          sha256sum image-config-digest.txt revision.txt sbom.cdx.json trivy.json >SHA256SUMS
+          test "$(wc -l < IMAGE)" = 1
+          grep -Ex 'ghcr.io/zarinlab/openappsec-basic@sha256:[0-9a-f]{64}' IMAGE
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          cosign sign --yes "$(cat IMAGE)"
+          cosign verify --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$(cat IMAGE)"
+          sha256sum IMAGE image-config-digest.txt revision.txt sbom.cdx.json trivy.json >SHA256SUMS
           cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
           cosign verify-blob --bundle SHA256SUMS.sigstore.json \
             --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
           sha256sum -c SHA256SUMS
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            gh release create "checks-$GITHUB_SHA" -R "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" --prerelease --title "Community agent build checks ${GITHUB_SHA:0:12}" \
-              --notes "Signed build reports only. No runtime distribution or deployment certification." \
-              image-config-digest.txt revision.txt sbom.cdx.json trivy.json SHA256SUMS SHA256SUMS.sigstore.json
-          fi
+          gh release create "basic-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "Basic offline agent $GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" \
+            --notes "Signed linux/amd64 candidate. Use the verified IMAGE digest with an offline controller. No external models are included." \
+            IMAGE image-config-digest.txt revision.txt sbom.cdx.json trivy.json SHA256SUMS SHA256SUMS.sigstore.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: signed-reports
