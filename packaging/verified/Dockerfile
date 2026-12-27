@@ -6,10 +6,10 @@ RUN apk add --no-cache build-base cmake linux-headers boost1.84-dev openssl-dev 
 WORKDIR /src
 COPY . .
 ENV CI_COMMIT_REF_NAME=open-source
-RUN --network=none cmake -S . -B /build -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX=/out \
- && cmake --build /build --parallel 3 --target install \
- && ctest --test-dir /build --output-on-failure --no-tests=error -R '^version_ut$' \
- && cmake --build /build --target package \
+RUN --network=none cmake -S . -B . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX=/out \
+ && cmake --build . --parallel 4 --target install \
+ && ctest --test-dir . --output-on-failure --no-tests=error -R '^version_ut$' \
+ && cmake --build . --target package \
  && test -s /out/agent_cache/bin/redis-server \
  && test -s /out/install-cp-nano-service-http-transaction-handler.sh
 FROM base
