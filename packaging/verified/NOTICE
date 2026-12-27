@@ -1,0 +1,5 @@
+Community open-appsec, originally published by Check Point Software Technologies.
+https://github.com/openappsec/openappsec
+ZarinLab builds this fork from source with an updated Alpine runtime and
+additional release checks. No advanced model or hosted management service
+is supplied. The upstream license and third-party notices continue to apply.
