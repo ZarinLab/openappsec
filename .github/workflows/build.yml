@@ -2,7 +2,8 @@ name: Community agent
 on:
   pull_request:
     branches: [main]
-  workflow_call:
+  push:
+    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: '37 5 * * *'
@@ -12,7 +13,7 @@ jobs:
   verify:
     if: github.repository == 'ZarinLab/openappsec'
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 155
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -21,3 +22,55 @@ jobs:
         run: docker build --progress plain -f packaging/verified/Dockerfile -t agent:check .
       - run: bash packaging/verified/install-trivy.sh
       - run: bash packaging/verified/check.sh agent:check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reports
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+  sign:
+    needs: verify
+    if: >-
+      github.repository == 'ZarinLab/openappsec' && github.repository_id == '1513267453'
+      && github.ref_protected && github.ref == 'refs/heads/main'
+      && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: reports
+          path: evidence
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.7
+      - name: Sign the exact revision, image configuration, inventory and scan
+        working-directory: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(cat revision.txt)" = "$GITHUB_SHA"
+          grep -Ex 'sha256:[0-9a-f]{64}' image-config-digest.txt
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          sha256sum image-config-digest.txt revision.txt sbom.cdx.json trivy.json >SHA256SUMS
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+          sha256sum -c SHA256SUMS
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            gh release create "checks-$GITHUB_SHA" -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --prerelease --title "Community agent build checks ${GITHUB_SHA:0:12}" \
+              --notes "Signed build reports only. No runtime distribution or deployment certification." \
+              image-config-digest.txt revision.txt sbom.cdx.json trivy.json SHA256SUMS SHA256SUMS.sigstore.json
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed-reports
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30

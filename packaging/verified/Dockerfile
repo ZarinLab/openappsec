@@ -17,7 +17,7 @@ ENV OPENAPPSEC_NANO_AGENT=TRUE
 COPY LICENSE /usr/share/licenses/openappsec/LICENSE
 COPY packaging/verified/NOTICE /usr/share/licenses/openappsec/NOTICE
 COPY --from=build /out/self_managed_openappsec_manifest.json /tmp/self_managed_openappsec_manifest.json
-COPY --from=build /out/install*.sh /nano-service-installers/
-COPY --from=build /out/entry.sh /entry.sh
-RUN --network=none chmod +x /entry.sh /nano-service-installers/* && ln -s /entry.sh /cp-nano-agent
-CMD ["/cp-nano-agent"]
+COPY --from=build /out/install-cp-nano-agent.sh /out/install-cp-nano-agent-cache.sh /out/install-cp-nano-service-http-transaction-handler.sh /out/install-cp-nano-attachment-registration-manager.sh /nano-service-installers/
+RUN --network=none chmod +x /nano-service-installers/*.sh
+# Packaging candidate only. Do not start the upstream hybrid entrypoint.
+CMD ["/bin/false"]
